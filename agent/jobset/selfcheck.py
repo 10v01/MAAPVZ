@@ -689,6 +689,38 @@ try:
     check("解析: 空串 -> None", _rt12._parse_level_text("") is None)
     check("解析: None -> None", _rt12._parse_level_text(None) is None)
 
+    from unittest.mock import Mock, patch
+
+    _banner12 = "无尽挑战_读取选关横幅"
+    _done12 = "无尽挑战_入口已完成"
+    _ctx12 = Mock()
+    _tr12 = from_params({"起始关卡": 87})
+    _arg12 = _NS12(node_name=_banner12, custom_action_param='{"必须识别关卡": true}',
+                   reco_detail=_NS12(best_result=_NS12(text="第150关")))
+    _count12 = _rt12.JobSetAutoCount()
+    with patch.dict(_rt12._STATE, tracker=_tr12, jobset=object()), \
+            patch.object(_rt12, "_prewarm_for_level", return_value=True) as _warm12, \
+            patch("time.sleep"):
+        _ok12 = _count12.run(_ctx12, _arg12).success
+        check("入口150：走完成分支，保留原计数器", _ok12 and _tr12.count == 87 and not _warm12.called)
+        _ctx12.override_pipeline.assert_any_call({_done12: {"enabled": True}})
+        _arg12.reco_detail.best_result.text = "挑战第?关"
+        _ctx12.run_recognition.return_value = _NS12(best_result=_NS12(text="挑战第90关"))
+        _ok12 = _count12.run(_ctx12, _arg12).success
+        check("横幅读数重试：从原区域读到90，重新预热当前关", _ok12 and _tr12.count == 90)
+        _ctx12.run_recognition.assert_called_once_with(_banner12, _ctx12.tasker.controller.post_screencap().wait().get())
+        _warm12.assert_called_once_with(_ctx12, _rt12._STATE["jobset"], 90)
+        _ctx12.override_pipeline.assert_any_call({_done12: {"enabled": False}})
+        _ctx12.run_recognition.reset_mock()
+        _ctx12.run_recognition.return_value = _NS12(best_result=_NS12(text="150"))
+        check("关内自动读数：三次重试仍只有裸数字就停止",
+              not _count12.run(_ctx12, _arg12).success and _tr12.count == 90
+              and _ctx12.run_recognition.call_count == 3 and _warm12.call_count == 1)
+    check("关内入口只接受完整的第1至150关",
+          [_rt12._parse_level_text(t, require_label=True) for t in
+           ("第1关", "挑战第 149 关", "第150关", "第151关", "第0关", "第1天", "150")]
+          == [1, 149, 150, None, None, None, None])
+
     _argv12 = _NS12(reco_detail=_NS12(
         best_result=_NS12(text="第87关"),
         filtered_results=[], all_results=[]))

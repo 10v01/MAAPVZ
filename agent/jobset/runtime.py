@@ -309,18 +309,21 @@ def _inject_fight(context: Context, table) -> bool:
 _LEVEL_TEXT_RE = re.compile(r"(\d+)")
 
 
-def _parse_level_text(text: str) -> Optional[int]:
-    """从「第87关」之类的关卡文本里解析关卡号；解析不出返回 None。"""
+def _parse_level_text(text: str, *, require_label: bool = False) -> Optional[int]:
+    """优先读完整的「第 N 关」。旧入口也接受 1–149 的数字，150 只认完整关卡名。"""
     if not text:
         return None
+    m = re.search(r"第\s*([0-9]{1,3})\s*关", str(text))
+    if m:
+        level = int(m[1])
+        return level if 1 <= level <= 150 else None
+    if require_label:
+        return None
     m = _LEVEL_TEXT_RE.search(str(text))
-    if not m:
+    if not m or len(m[1]) > 3:
         return None
-    try:
-        lv = int(m.group(1))
-    except ValueError:
-        return None
-    return lv if lv > 0 else None
+    level = int(m[1])
+    return level if 1 <= level <= 149 else None
 
 
 def _reco_text(argv: Any) -> Optional[str]:
@@ -423,7 +426,7 @@ NODE_PLAN_NORMAL = "无尽局内_过关_正赛"
 NODE_PLAN_TRAINING = "无尽局内_过关_训练"
 
 # 「自动计数」节点（pipe: 01_Endless_plant_ref.json）——OCR 主界面「第X关」。
-# JobSetAutoCount 首帧解析失败时会用这个名字自行重截重试。
+# 作业集加载时用它探测入口读数；重试使用实际命中的 OCR 节点。
 NODE_AUTO_COUNT = "无尽挑战_自动计数"
 
 # ---- 无尽局外 80 选卡（作业集级 outer_pick 的注入目标）----
@@ -1992,9 +1995,7 @@ class JobSetLoad(CustomAction):
       「当前世界」注入这里，把起始关卡顶丢）。当前世界改注到 JobSetPlan
       双节点，世界校验在 JobSetPlan 首跑时做。
 
-    ★ 「起始关卡」是**必需**的：砍掉 OCR 后关卡号只由它 + 计数器推出。
-      没填 -> 计数器从 0 起 -> 表选择落回第 1 张表（日志会告警）。
-      option 侧接线见 task/Endless/framework/frame/option.json 的「无尽_起始关卡」。
+    正赛关内起始为 0 时先回选关页校准。训练模式使用手填关卡。
 
     ★ 旧版的计数器调参键（初始分/封顶分/加分/扣分/容差）**已废弃** ——
       没有 OCR 就没有得分期望。传了也会被忽略。
@@ -2005,6 +2006,12 @@ class JobSetLoad(CustomAction):
 
     def run(self, context: Context, argv) -> Any:
         param = _parse_param(getattr(argv, "custom_action_param", None))
+
+        if param.get("起始关卡") in (0, "0"):
+            training = context.get_node_data("无尽挑战_无尽训练") or {}
+            if training.get("enabled"):
+                _log("训练模式需要手填起始关卡（1–149）；0 用于正赛关内自动识别")
+                return _fail()
 
         # ---- 重置（重新开始任务） ----
         if param.get("重置"):
@@ -2096,8 +2103,7 @@ class JobSetLoad(CustomAction):
             _log(f"起始关卡={tr.count}（由参数给定，填的是「你要打的那一关」，"
              f"与主界面显示的数字一致）")
         else:
-            _log("未给定起始关卡 -> 计数器暂从 0 起；若流程走「自动计数」节点，"
-                 "会用主界面识别到的关卡号覆盖，否则请在 option 里填「起始关卡」")
+            _log("起始关卡为 0 或未填写，等待从无尽选关页读取实际关卡")
         _STATE["tracker"] = tr
 
         # ---- ★ 起手锚点对账（2026-11-01，只读、绝不点击、**绝不改用户填的值**）----
@@ -2125,8 +2131,7 @@ class JobSetLoad(CustomAction):
             else:
                 _log(f"⚠️ 起手锚点：主界面显示「第{_anchor}关」，而 option"
                      f"「起始关卡」= {tr.count}（差 {_anchor - tr.count:+d} 关）—— "
-                     f"以 option 为准不改动；若游戏里确实是第{_anchor}关，"
-                     f"请改正「起始关卡」")
+                     f"进入选关页自动计数时以画面读数为准")
             _STATE["autocount_seen"] = True
             _set_focus(context, NODE_AUTO_COUNT, _focus_level_line(_anchor))
 
@@ -2227,6 +2232,23 @@ def _probe_auto_count(context: Context) -> Optional[int]:
 # JobSetAutoCount —— 挂在「无尽挑战_自动计数」
 # ---------------------------------------------------------------------------
 
+@AgentServer.custom_action("JobSetInLevelStart")
+class JobSetInLevelStart(CustomAction):
+    """正赛关内启动：先判断所在页面，再决定是否需要保存退出。"""
+
+    def run(self, context: Context, argv) -> Any:
+        nodes = ["无尽挑战_关内返回入口", "无尽挑战_关内识别选关"]
+        if _STATE.get("option_start"):
+            nodes.append(NODE_START_FIGHT)
+        else:
+            nodes.extend(["无尽挑战_关内确认退出", "无尽挑战_关内保存退出", "无尽挑战_关内暂停"])
+        nodes.append("无尽挑战_点击竞技")
+        if not context.override_next(argv.node_name, nodes):
+            _log("关内启动失败：无法设置起始画面的识别顺序")
+            return _fail()
+        return _ok()
+
+
 @AgentServer.custom_action("JobSetAutoCount")
 class JobSetAutoCount(CustomAction):
     """自动计数：把主界面识别到的「第X关」设为计数器初始关卡。
@@ -2242,8 +2264,7 @@ class JobSetAutoCount(CustomAction):
 
     ★ 语义（2026-10-22 用户定稿）：计数器初值 = option「起始关卡」；
       流程路过本节点且 OCR 读出数字 -> 覆盖成主界面真实关卡。
-      读不出（数字被 OCR 成字母，实锤「第NUM}关」）-> 全候选扫描 +
-      重截重试 3 次，仍不行才保持 option 兜底值（不致命，流程继续）。
+      读不出时重截重试 3 次。正赛关内启动必须读到有效关卡，其余入口保留原兜底。
     """
 
     def run(self, context: Context, argv) -> Any:
@@ -2252,12 +2273,14 @@ class JobSetAutoCount(CustomAction):
         #     单帧识别烂了 -> 自动计数覆盖不了 option 的「起始关卡」。
         #     期望语义：计数器初值 = option 起始关卡；自动计数读出数字就覆盖。
         #     所以解析失败时重截重试（屏幕动画微动，重试有机会读出数字）；
-        #     重试也全灭 -> 保持 option 兜底值，不算故障。
+        #     关内启动必须读到关卡，其他入口沿用 option 兜底值。
+        strict = bool(_parse_param(argv.custom_action_param).get("必须识别关卡"))
+
         text = ""
         lv = None
         for t in _reco_all_texts(getattr(argv, "reco_detail", None)):
             text = text or t
-            lv = _parse_level_text(t)
+            lv = _parse_level_text(t, require_label=strict)
             if lv is not None:
                 text = t
                 break
@@ -2267,7 +2290,7 @@ class JobSetAutoCount(CustomAction):
                 try:
                     _time.sleep(0.3)
                     image = context.tasker.controller.post_screencap().wait().get()
-                    reco = context.run_recognition(NODE_AUTO_COUNT, image)
+                    reco = context.run_recognition(argv.node_name, image)
                 except Exception as e:
                     _log(f"⚠️ 自动计数：重试 {attempt + 1}/3 识别异常"
                          f"（{type(e).__name__}: {e}）")
@@ -2276,20 +2299,30 @@ class JobSetAutoCount(CustomAction):
                      f"候选文本={_reco_all_texts(reco)[:6]}")
                 for t in _reco_all_texts(reco):
                     text = text or t
-                    lv = _parse_level_text(t)
+                    lv = _parse_level_text(t, require_label=strict)
                     if lv is not None:
                         text = t
                         break
                 if lv is not None:
                     _log(f"📟 自动计数：首帧没读出数字，重试第 {attempt + 1} 次成功")
                     break
+        if not context.override_pipeline({"无尽挑战_入口已完成": {"enabled": lv == 150}}):
+            _log("自动计数失败：无法设置本轮完成分支")
+            return _fail()
+        if lv == 150:
+            _set_focus(context, argv.node_name, "入口显示第150关，本轮无尽挑战已完成")
+            _log("入口显示第150关，按剩余重复次数结束或重置")
+            return _ok()
         if lv is None:
+            if strict:
+                _log(f"关内启动停止：未能从选关页读到有效关卡，OCR 候选={_reco_all_texts(argv.reco_detail)[:6]}")
+                return _fail()
             cur = _STATE.get("tracker")
             # ★ 播报也要写一遍（2026-10-31）：focus 是节点上的**粘滞字段**，
             #   这一轮没读到数字就 return 的话，上一轮写进去的「当前关卡：111」
             #   会在新一轮开局（重置后是第 1 关）原样再弹一次 —— 用户会以为
             #   计数器没重置。所以失败分支按计数器现值覆盖一遍。
-            _set_focus(context, NODE_AUTO_COUNT,
+            _set_focus(context, argv.node_name,
                        _focus_level_line(cur.count if cur else 0, bool(cur and cur.count)))
             _log(f"⚠️ 自动计数：识别文本「{text}」里没解析出关卡号（含重试 3 次）"
                  f" -> 保持计数器原值（{cur.count if cur else 0}"
@@ -2312,7 +2345,7 @@ class JobSetAutoCount(CustomAction):
         #     · 本地作业集没有 option「起始关卡」-> JobSetLoad 播的是「待识别」；
         #     · JobSetPlan 的「当前关卡」只在**过关之后**播（那时已是下一关）。
         #   所以真正的「我现在打第几关」只能由这里补上（§10.9）。
-        _set_focus(context, NODE_AUTO_COUNT, _focus_level_line(tr.count))
+        _set_focus(context, argv.node_name, _focus_level_line(tr.count))
 
         # ★ 关卡号回落 = 新一轮无尽开始（重置流程走到「重置完毕（第1关）」
         #   会回本节点）。表锁/锁关卡号/阵容签名/神器签名全是上一轮的
@@ -2333,6 +2366,8 @@ class JobSetAutoCount(CustomAction):
             if not _prewarm_for_level(context, js, tr.count):
                 _log("⚠️ 预热灌注失败（见上）——链节点会是占位空动作，"
                      "请重存作业集后重新开始任务")
+                if strict:
+                    return _fail()
         else:
             _log("⚠️ 作业集未载入（JobSetLoad 未执行？）-> 只设了计数器，没做预热")
         return _ok()
