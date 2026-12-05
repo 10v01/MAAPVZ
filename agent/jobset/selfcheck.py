@@ -1309,6 +1309,22 @@ try:
     check("闸门修正: 卡组形态=boss + 本关 boss -> 不额外触发",
           _ga(False, False, _tSame, True, _tSame.lineup_sig(True), True) == (False, None))
 
+    # 付费翻牌是一项优先级。翻牌后要重新检查更优奖励，但不能再花一次金币。
+    supply_nodes = _rt13.SUPPLY_NODE_BY_ID
+    for ids in (["orange", "view", "blue"], ["view", "orange"], ["all", "view"],
+                ["all"], [], ["view", "view", "unknown"]):
+        picks = [{"id": i} for i in ids]
+        ctx = _FakeCtx13()
+        _rt13.JobSetFight._apply_supply(ctx, Table({"supplyPicks": picks}, 0))
+        ordered = list(dict.fromkeys(supply_nodes[i] for i in ids if i in supply_nodes))
+        entry = _merged13(ctx, _rt13.SUPPLY_NODE_ENTRY)
+        reveal = _merged13(ctx, _rt13.SUPPLY_NODE_VIEW)
+        fallback = [_rt13.SUPPLY_NODE_FALLBACK]
+        check(f"补给 {ids}: 入口保留配置顺序和兜底", entry == {"next": ordered + fallback})
+        check(f"补给 {ids}: 查看后从头选择且不再付费",
+              reveal == {"enabled": "view" in ids,
+                         "next": [n for n in ordered if n != _rt13.SUPPLY_NODE_VIEW] + fallback})
+
     # --- ★ 补给屏收尾**永远**回骨架（2026-10-24 水皮旁路 bug 的结构性修复）---
     #   boss 关前必弹补给屏；补给终点「神器补给_确定」一律回「清空卡牌」，
     #   清不清卡/选不选植物/接不接神器全交给骨架自己判断 ——

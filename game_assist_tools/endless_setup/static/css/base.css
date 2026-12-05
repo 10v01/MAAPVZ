@@ -763,10 +763,7 @@ select, input[type="text"], input[type="number"] { padding:3px 8px; border:1px s
     padding-top: 8px;
 }
 
-/* 堆叠区
-   ★ 原先这里是「堆叠区 + 固定项并排」，固定项用来放「查看」。
-     现在「查看」不再显示在补给顺序里（它只是个开关，状态在图库里看），
-     所以 #supplyPinned、.supply-pinned、.sp-pin-label、.sp-static 全部删掉了。 */
+/* 堆叠区 */
 .supply-lane { display: flex; align-items: flex-start; gap: 18px; }
 
 /* ---- 单张卡：位置由自己的 --i 算出（让位叠加 --shift-x）---- */
@@ -883,10 +880,6 @@ body.m-app .supply-stage { min-height: calc(var(--sc-card-w) * var(--sc-card-rat
 .supply-card:hover { cursor: pointer; }
 /* 悬停时名字加粗，进一步强化反馈 */
 .supply-card.sc-lifted .sc-name { color: #1d4ed8; }
-
-/* ★ 原先这里有 .supply-card.sp-pinned（给「查看」画蓝色描边）。
-   现在「查看」不显示在补给顺序区了，卡片永远不会带 sp-pinned，故删除。
-   （图库里的 .sp-item.sp-pinned 仍然有效，见下方补给弹窗样式。） */
 
 /* 空状态 */
 .supply-empty {
@@ -1165,15 +1158,6 @@ body.m-app .supply-stage { min-height: calc(var(--sc-card-w) * var(--sc-card-rat
     content: '✓ 已添加'; position: absolute; top: 8px; right: 8px;
     font-size: 9px; font-weight: 700; color: #fff;
     background: #22a65e; border-radius: 5px; padding: 1px 5px;
-}
-/* 固定项（如「查看」）：蓝色描边 + 固定角标 */
-#supplyPicker .sp-item.sp-pinned { border-color: #3b82f6; }
-#supplyPicker .sp-item.sp-pinned.sp-picked { background: #eff6ff; }
-#supplyPicker .sp-item.sp-pinned.sp-picked::after { display: none; }
-#supplyPicker .sp-pin-tag {
-    position: absolute; top: 8px; right: 8px;
-    font-size: 9px; font-weight: 700; color: #fff;
-    background: #2563eb; border-radius: 5px; padding: 1px 5px;
 }
 #supplyPicker .sp-item { position: relative; }
 #supplyPicker .sp-item img {
@@ -2108,8 +2092,7 @@ body.m-app .supply-stage { min-height: calc(var(--sc-card-w) * var(--sc-card-rat
     font-size: 11px; font-weight: 700; color: #64748b;
     letter-spacing: .3px; margin-bottom: 8px;
 }
-#jobOverviewModal .ov-chips-add,
-#jobOverviewModal .ov-chips-pin { margin-top: 9px; }
+#jobOverviewModal .ov-chips-add { margin-top: 9px; }
 #jobOverviewModal .ov-line-lbl {
     flex: 0 0 auto; font-size: 11px; font-weight: 700; color: #94a3b8; margin-right: 2px;
 }

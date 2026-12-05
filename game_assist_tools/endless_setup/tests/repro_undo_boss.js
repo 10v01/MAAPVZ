@@ -314,7 +314,7 @@ console.log('E. 表设置总览（jobOverviewTables / jobOverviewApply）');
         { id: 'all', name: '全部植物', img: '全部植物.png' },
         { id: 'orange', name: '橙色植物', img: '橙色植物.png' },
         { id: 'artifact', name: '神器', img: '神器.png' },
-        { id: 'view', name: '查看', img: '查看.png', pinned: true }   // ★ 无顺序项
+        { id: 'view', name: '查看', img: '查看.png', pinned: true }   // 旧作业中的金币开关
       ];
       jobTables[1].bossLineupMode = 'deck'; jobTables[1].bossDeckNo = 5;
       var ovRows = jobOverviewTables();
@@ -343,8 +343,8 @@ console.log('E. 表设置总览（jobOverviewTables / jobOverviewApply）');
     ok(r.n === 2, 'E1 每张表一条记录（2）');
     eq(r.row0.name, '表1', 'E2 记录带表名');
     ok(r.row0.plants === 2, 'E3 植物数只数有名字的槽');
-    ok(r.row0.supplyOrdered.length === 3 && r.row0.supplyPinned.length === 1,
-        'E4 补给分两类：3 项有序 + 1 项无顺序（查看）');
+    eq(r.row0.supplyOrdered.map(x => x.id).join(','), 'all,orange,artifact,view',
+        'E4 旧作业的金币项也按保存的位置编号');
     ok(r.row0.lineupMode === 'deck' && r.row0.deckNo === 3,
         'E5 选卡方式 + 编队号');
     ok(r.row1.bossLineupMode === 'deck' && r.row1.bossDeckNo === 5,

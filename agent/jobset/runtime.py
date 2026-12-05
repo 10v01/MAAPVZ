@@ -2378,15 +2378,7 @@ def _resolve_is_boss(param: Dict[str, Any], lv: int) -> bool:
 # ---------------------------------------------------------------------------
 # 补给选取（04_Endless_Supply.json）
 #
-# 作业集里的 supplyPicks 决定补给界面的「优先拿哪个」顺序。运行时把
-# 「无尽局内_补给」的 next 按作业集顺序重写，并控制两个开关：
-#   · 无尽补给_使用金币查看  enabled = 作业集里有没有「查看」（固定项）
-#   · 无尽局内_补给          enabled = 有没有配任何补给项
-#
-# ⚠️ 两个节点的位置**永远不变**：
-#   · 无尽补给_使用金币查看  = 永远是 next 的第 1 个
-#   · 无尽补给_兜底选择      = 永远是 next 的最后一个
-#   中间那段才是按作业集顺序排列的能力项。
+# 补给入口按 supplyPicks 的顺序识别；翻开第四项后从头选，兜底在最后。
 # ---------------------------------------------------------------------------
 
 # 作业集里的补给项 id -> pipeline 节点名
@@ -2403,13 +2395,10 @@ SUPPLY_NODE_BY_ID = {
     "view":     "无尽补给_使用金币查看",
 }
 
-# 固定位置的节点
+# 补给流程节点
 SUPPLY_NODE_VIEW = "无尽补给_使用金币查看"
 SUPPLY_NODE_FALLBACK = "无尽补给_兜底选择"
 SUPPLY_NODE_ENTRY = "无尽局内_补给"
-
-# 作业集里的「查看」id
-SUPPLY_ID_VIEW = "view"
 
 
 @AgentServer.custom_action("JobSetFight")
@@ -2662,26 +2651,12 @@ class JobSetFight(CustomAction):
 
     @classmethod
     def _apply_supply(cls, context: Context, table: Any) -> None:
-        """按作业集的补给顺序覆盖「无尽局内_补给」的 next + 两个开关。
-
-        规则（用户明确要求）：
-          · 「无尽补给_使用金币查看」永远是 next 的**第 1 个**，
-            enabled = 作业集里有没有「查看」
-          · 「无尽补给_兜底选择」永远是 next 的**最后一个**
-          · 中间那段 = 按作业集 supplyPicks 的顺序排列的能力项
-          · 「无尽局内_补给」enabled = 有没有配任何补给项
-            （没配 -> false，整块补给不参与）
-
-        位置不变的这两个节点头尾固定，不参与排序。
-        """
+        """按阵容指定的顺序选补给，付费查看只在排到它时执行。"""
         picks = table.raw.get("supplyPicks")
         if not isinstance(picks, list):
             picks = []
 
-        # 按作业集顺序映射成节点名（跳过未知 id 与「查看」本身）
-        middle: List[str] = []
-        seen: set = set()
-        has_view = False
+        ordered: List[str] = []
         for it in picks:
             if not isinstance(it, dict):
                 continue
@@ -2689,46 +2664,28 @@ class JobSetFight(CustomAction):
             if not pid:
                 # 没有 id 就用中文名兜底匹配
                 nm = str(it.get("name") or "").strip()
+                if not nm and it.get("img") == "查看.png":
+                    nm = "查看"
                 pid = {"全部植物": "all", "橙色植物": "orange", "紫色植物": "purple",
                        "蓝色植物": "blue", "绿色植物": "green", "白色植物": "white",
                        "神器": "artifact", "能量豆": "sun", "黄瓜": "cucumber",
-                       "查看": "view"}.get(nm, "")
-            if pid == SUPPLY_ID_VIEW:
-                has_view = True
-                continue                      # 「查看」走独立开关，不进中间列表
+                       "查看": "view", "1000金币查看": "view"}.get(nm, "")
             node = SUPPLY_NODE_BY_ID.get(pid)
-            if not node or node in seen:
-                continue
-            # 中间列表里也要排除两个固定位
-            if node in (SUPPLY_NODE_VIEW, SUPPLY_NODE_FALLBACK):
-                continue
-            seen.add(node)
-            middle.append(node)
+            if node and node not in ordered:
+                ordered.append(node)
 
-        # 组装 next：查看(首) + 中间(按作业集顺序) + 兜底(尾)
-        next_list: List[str] = [SUPPLY_NODE_VIEW] + middle + [SUPPLY_NODE_FALLBACK]
-
-        override: Dict[str, Any] = {
-            # ★「无尽局内_补给」**只覆盖 next，不碰 enabled**。
-            #   它的开关由 pipeline（task option / 用户设置）决定，
-            #   custom 不该抢这个决定权 —— 否则用户手动关掉补给也会被强行打开。
-            SUPPLY_NODE_ENTRY: {
-                "next": next_list,
+        # 翻开后第四项也可能是最高优先级的补给，须从榜首重选。
+        revealed = [node for node in ordered if node != SUPPLY_NODE_VIEW]
+        override = {
+            SUPPLY_NODE_ENTRY: {"next": ordered + [SUPPLY_NODE_FALLBACK]},
+            SUPPLY_NODE_VIEW: {
+                "enabled": SUPPLY_NODE_VIEW in ordered,
+                "next": revealed + [SUPPLY_NODE_FALLBACK],
             },
-            # 「查看」按作业集的选择开/关（位置永远在第一个）
-            SUPPLY_NODE_VIEW: {"enabled": has_view},
         }
-
-        # 「查看」节点自己的 next 也保持同样的中间列表 + 兜底
-        override[SUPPLY_NODE_VIEW]["next"] = middle + [SUPPLY_NODE_FALLBACK]
-
         try:
             context.override_pipeline(override)
-            _log(
-                f"补给：已覆盖 next 顺序（查看={'开' if has_view else '关'}；"
-                f"无尽局内_补给 的 enabled 不动）-> "
-                f"{' > '.join(middle) if middle else '（无中间项）'}"
-            )
+            _log(f"补给优先级：{' > '.join(ordered + [SUPPLY_NODE_FALLBACK])}")
         except Exception as e:
             _log(f"补给覆盖失败（{type(e).__name__}: {e}）")
 

@@ -54,7 +54,7 @@
                        boss 关收尾形态归一化
   23-jobset-end.js     收尾参数（收尾前等待/超时/超时后动作/子动作）读取与渲染
   24-jobset-fields.js  字段映射表(JOB_FIELD_MAP)、通用动作定义、链落点与全局序号计算
-  25-jobset-supply.js  补给选取：堆叠卡片拖拽排序 + 固定项 + 图库（boss 关专属）
+  25-jobset-supply.js  补给选取：堆叠卡片拖拽排序 + 图库（boss 关专属）
   26-jobset-supply-pick.js 补给选择弹窗 + 链段内落点重排
   27a-jobset-steps.js       步骤模型 / 链解析 / 唯一 drop 出口（原 27-jobset-board.js 的第 1~1103 行）
   27b-jobset-stepcfg.js     步骤参数弹窗 + 拖拽接线 + 链条 ↑↓ 移一位 + 棋盘缩放（原 1104~1624）
@@ -506,13 +506,11 @@
         <div class="sp-head">
             <span class="sp-dot"></span>
             <span class="sp-title">补给选取</span>
-            <span class="sp-sub" id="supplyHint">拖拽卡片可调整顺序</span>
+            <span class="sp-sub" id="supplyHint">按序号选取，排到金币时才翻第 4 张</span>
             <button class="sp-close" id="supplyPickerClose" title="关闭">✕</button>
         </div>
         <div class="sp-body">
-            <!-- 上半：当前已选的堆叠卡片（悬停抽牌）
-                 ★ 「查看」不在这里显示 —— 它只是一个开关，不占补给顺序的位置。
-                   选中状态看下半图库里的「✓ 已选择」角标。 -->
+            <!-- 已选补给，序号越小优先级越高 -->
             <div class="supply-card-section sc-open" id="supplySection">
                 <div class="supply-lane">
                     <div class="supply-stage" id="supplyStage"><!-- 卡片由 JS 渲染 --></div>

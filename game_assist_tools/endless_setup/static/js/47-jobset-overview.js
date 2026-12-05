@@ -34,19 +34,7 @@ function jobOverviewTables() {
         for (let s = 1; s <= 8; s++) {
             if (slots[s] && String(slots[s]).trim()) nPlants++;
         }
-        // ★ 补给分两类（25-jobset-supply.js 的约定）：
-        //   ordered = 参与排序的项（顺序 = 优先拿哪个，带 ①②③）
-        //   pinned  = 「查看」这类**开关型**选项（`pinned: true` / id === 'view'），
-        //             **没有顺序**，不能给它编号 —— 用户明确提过这点。
-        const supList = (t && typeof jobSupplyList === 'function') ? jobSupplyList(t) : ((t && t.supplyPicks) || []);
-        const ordered = [];
-        const pinned = [];
-        supList.forEach(function (it) {
-            const isPinned = (typeof jobSupplyIsPinned === 'function')
-                ? jobSupplyIsPinned(it)
-                : !!(it && (it.pinned === true || it.id === 'view'));
-            (isPinned ? pinned : ordered).push(it);
-        });
+        const supList = jobSupplyList(t);
         return {
             idx: i,
             name: '表' + (i + 1),
@@ -69,8 +57,7 @@ function jobOverviewTables() {
             // ★ 被谁引用（表序号，1 起）；非空 = 这张表是「特殊表」（不按关卡选）
             referencedBy: (typeof jobTablesReferencing === 'function')
                 ? jobTablesReferencing(i + 1) : [],
-            supplyOrdered: ordered,       // 有顺序
-            supplyPinned: pinned,         // 无顺序（查看…）
+            supplyOrdered: supList.slice(),
             plants: nPlants,
             preBattleCount: Array.isArray(t.preBattle) ? t.preBattle.length : 0,
             // ★ 2026-12-06：战前动作（§10.28）—— **只作用于普通关**（boss 关不做）
@@ -177,9 +164,7 @@ function jobOverviewToggleSupply(idx, candId) {
     if (at >= 0) {
         list.splice(at, 1);
     } else {
-        list.push(cand.pinned
-            ? { id: cand.id, name: cand.name, img: cand.img, pinned: true }
-            : { id: cand.id, name: cand.name, img: cand.img });
+        list.push({ id: cand.id, name: cand.name, img: cand.img });
     }
     // 改的是当前表 -> 主界面的补给堆叠也跟着刷新
     if (idx === currentTable && typeof jobRenderSupply === 'function') {
@@ -398,12 +383,10 @@ function jobRenderOverview() {
 
         // ④ 补给 —— ★ 单独一块，不再挤在「标签|值」一行里：
         //    · 有顺序的项带 ①②③（顺序 = 优先拿哪个）
-        //    · 「查看」这类 pinned 项**没有顺序**，单独一行，只显示 选中/未选
         const t = (typeof jobTables !== 'undefined' && jobTables[r.idx]) ? jobTables[r.idx] : null;
         const cands = (typeof SUPPLY_CANDIDATES !== 'undefined') ? SUPPLY_CANDIDATES : [];
         const supAll = [];
         r.supplyOrdered.forEach(function (x) { supAll.push(_ovSupplyKey(x)); });
-        r.supplyPinned.forEach(function (x) { supAll.push(_ovSupplyKey(x)); });
 
         const sup = mk('div', 'ov-supply');
         sup.appendChild(mk('div', 'ov-supply-title',
@@ -413,7 +396,8 @@ function jobRenderOverview() {
         const lineOrd = mk('div', 'ov-chips');
         r.supplyOrdered.forEach(function (it, k) {
             const key = _ovSupplyKey(it);
-            const chip = mk('button', 'ov-chip ov-chip-on', (k + 1) + '  ' + (it.name || key));
+            const name = key === SUPPLY_VIEW.id ? SUPPLY_VIEW.name : it.name;
+            const chip = mk('button', 'ov-chip ov-chip-on', (k + 1) + '  ' + (name || key));
             chip.type = 'button';
             chip.title = '点一下取消（后面的自动前移）';
             chip.addEventListener('click', function () {
@@ -427,15 +411,13 @@ function jobRenderOverview() {
         if (!r.supplyOrdered.length) lineOrd.appendChild(mk('span', 'ov-ro', '（还没选补给）'));
         sup.appendChild(lineOrd);
 
-        // 4.2 可添加（只列普通项，pinned 项归到 4.3）
+        // 4.2 尚可添加的补给
         const lineAdd = mk('div', 'ov-chips ov-chips-add');
         lineAdd.appendChild(mk('span', 'ov-line-lbl', '可添加'));
         let nAdd = 0;
         cands.forEach(function (c) {
             const key = _ovSupplyKey(c);
-            const isPinned = (typeof jobSupplyIsPinned === 'function')
-                ? jobSupplyIsPinned(c) : !!(c && c.pinned);
-            if (isPinned || supAll.indexOf(key) !== -1) return;
+            if (supAll.indexOf(key) !== -1) return;
             nAdd++;
             const chip = mk('button', 'ov-chip ov-chip-add', '＋ ' + (c.name || key));
             chip.type = 'button';
@@ -451,29 +433,6 @@ function jobRenderOverview() {
         if (!nAdd) lineAdd.appendChild(mk('span', 'ov-ro', '（都加过了）'));
         sup.appendChild(lineAdd);
 
-        // 4.3 无顺序的开关项（查看…）
-        const linePin = mk('div', 'ov-chips ov-chips-pin');
-        linePin.appendChild(mk('span', 'ov-line-lbl', '无顺序'));
-        let nPin = 0;
-        cands.forEach(function (c) {
-            const key = _ovSupplyKey(c);
-            const isPinned = (typeof jobSupplyIsPinned === 'function')
-                ? jobSupplyIsPinned(c) : !!(c && c.pinned);
-            if (!isPinned) return;
-            nPin++;
-            const on = supAll.indexOf(key) !== -1;
-            const chip = mk('button', 'ov-chip' + (on ? ' ov-chip-on' : ''), (on ? '✓ ' : '＋ ') + (c.name || key));
-            chip.type = 'button';
-            chip.title = on ? '点一下取消' : '点一下选中（它不参与顺序）';
-            chip.addEventListener('click', function () {
-                if (jobOverviewToggleSupply(r.idx, key)) {
-                    jobRenderOverview();
-                    if (typeof jobSaveLocal === 'function') jobSaveLocal();
-                }
-            });
-            linePin.appendChild(chip);
-        });
-        if (nPin) sup.appendChild(linePin);
         if (!t) sup.appendChild(mk('span', 'ov-ro', '—'));
         card.appendChild(sup);
 

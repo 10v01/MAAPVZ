@@ -6,6 +6,8 @@
 // 相比原来的「输入序号」prompt，这里能直接看到图，不用记数字。
 // ============================================================
 function jobSupplyItemKey(it) {
+    if (it && !it.id && (it.name === '查看' || it.name === SUPPLY_VIEW.name
+        || (!it.name && it.img === SUPPLY_VIEW.img))) return SUPPLY_VIEW.id;
     return String(it && (it.id || it.img || it.name) || '');
 }
 
@@ -22,12 +24,8 @@ function jobRenderSupplyPicker() {
     SUPPLY_CANDIDATES.forEach(function (cand) {
         const item = document.createElement('div');
         const isPicked = !!picked[jobSupplyItemKey(cand)];
-        item.className = 'sp-item'
-            + (isPicked ? ' sp-picked' : '')
-            + (cand.pinned ? ' sp-pinned' : '');
-        item.title = cand.pinned
-            ? (cand.name + (isPicked ? '（点击取消选择）' : '（点击选择）'))
-            : cand.name;
+        item.className = 'sp-item' + (isPicked ? ' sp-picked' : '');
+        item.title = cand.name;
 
         const img = document.createElement('img');
         img.src = SUPPLY_IMG_DIR + encodeURIComponent(cand.img);
@@ -39,14 +37,6 @@ function jobRenderSupplyPicker() {
         nm.className = 'sp-name';
         nm.textContent = cand.name;
         item.appendChild(nm);
-
-        // 选中项补一个角标，说明它的状态
-        if (cand.pinned && isPicked) {
-            const tag = document.createElement('span');
-            tag.className = 'sp-pin-tag';
-            tag.textContent = '✓ 已选择';
-            item.appendChild(tag);
-        }
 
         item.addEventListener('click', function () {
             jobToggleSupplyItem(cand);
