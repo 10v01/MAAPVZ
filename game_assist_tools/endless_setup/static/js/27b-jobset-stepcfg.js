@@ -220,7 +220,9 @@ function jobRenderStepCfgParams() {
         mkTip('只作用于这一步；滑飞弹的时长独立于其它滑动，0 = 瞬滑；连击间隔 0 = 紧挨着连做。');
     } else if (kind === 'wait') {
         const st = _stepCfgCtx.st;
-        bindInt(mkRow('等待时长', 'ms'), 1, 600000,
+        const durationInput = mkRow('等待时长', 'ms');
+        durationInput.classList.add('sc-wait-ms');
+        bindInt(durationInput, 1, 600000,
             Math.max(1, Number(st.ms) || 1000),
             function (v) { jobStepCfgSave({ ms: v }); },
             function (v) { return '⚙ 等待 = ' + v + 'ms'; });

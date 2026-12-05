@@ -1290,9 +1290,9 @@ body.m-app .supply-stage { min-height: calc(var(--sc-card-w) * var(--sc-card-rat
     font-size: 10px; color: #94a3b8; flex: 0 0 auto;
 }
 /* 等待块的毫秒输入框 */
-.seq-ms {
-    width: 54px; flex: 0 0 54px;
-    padding: 1px 4px; font-size: 10px; text-align: right;
+.seq-chain-head input.seq-ms {
+    box-sizing: border-box; width: 96px; flex: 0 0 auto;
+    padding: 1px 6px; font-size: 12px; text-align: right;
     border: 1px solid #c7d2fe; border-radius: 4px;
     background: #fff; color: #3730a3;
 }
@@ -1497,6 +1497,7 @@ body.m-app .supply-stage { min-height: calc(var(--sc-card-w) * var(--sc-card-rat
     flex: 1 1 auto; width: 0; min-width: 64px; border: 1px solid #cbd5e1; border-radius: 8px;
     padding: 5px 8px; font-size: 12px; text-align: center;
 }
+#stepCfgModal .sc-wait-ms { min-width: 96px; }
 #stepCfgModal .sc-input:focus { outline: none; border-color: #6366f1; }
 #stepCfgModal .sc-unit { font-size: 10px; color: #94a3b8; flex: 0 0 auto; white-space: nowrap; }
 #stepCfgModal .sc-tip { font-size: 10px; color: #94a3b8; line-height: 1.6; margin: 2px 0 8px; }
