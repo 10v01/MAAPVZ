@@ -202,10 +202,12 @@ def _prewarm_for_level(context: Context, js: JobSet, lv: int) -> bool:
     #   预热也要用 boss 阵容 —— 否则 boss 单独配卡时首关会错选普通关植物。
     _pw_boss = (lv % _BOSS_SNAP == 0)
 
-    # 选卡参数先用「预计表」注入，保证首帧进选卡界面时有植物可选
+    # 重置沿用同一套节点。上一轮可能把清卡、选卡设成了 DoNothing。
     try:
         context.override_pipeline({
-            "无尽挑战_选取植物": {
+            NODE_CLEAR_CARDS: {"action": _CLEAR_CARDS_ORIG["action"]},
+            NODE_CHOOSE_PLANTS: {
+                **_CHOOSE_PLANTS_ACTION_ORIG,
                 "custom_action_param": json.dumps(
                     {"植物列表": table.eff_plants(_pw_boss)}, ensure_ascii=False
                 )
@@ -221,6 +223,7 @@ def _prewarm_for_level(context: Context, js: JobSet, lv: int) -> bool:
     #   这样首帧进选卡界面时，「清空卡牌」的 next 就已经是对的
     #   （选卡 or 切换编队），不会先走错分支再纠正。
     _inject_squad(context, table.eff_squad(_pw_boss))
+    _set_focus(context, NODE_CLEAR_CARDS, _focus_lineup_block(table, _pw_boss))
 
     # ★ 神器同理：首关必走选神器流程（开局局内装备未知 -> force）。
     #   预热可能被调两次（Load / AutoCount），走签名会被第二次还原，必须 force。

@@ -974,6 +974,27 @@ try:
           _rt13._STATE.get("lineup_is_boss") is True,
           str(_rt13._STATE.get("lineup_is_boss")))
 
+    # 同一任务重置时会复用上面两个 DoNothing 节点和上一张表的提示。
+    from unittest.mock import patch
+
+    reset_jobs = JobSet({"tables": [
+        {"from_level": 1, "lineup": {"plants": ["大喷菇", "菜问"]}, "compiled": {"v": 3}},
+        {"from_level": 3, "lineup": {"squad": 2}},
+    ]})
+    _rt13._set_focus(_c13, _rt13.NODE_CLEAR_CARDS,
+                     _rt13._focus_lineup_block(reset_jobs.tables[-1], False))
+    with patch.dict(_rt13._STATE, {"lineup_sig": None, "table_index": None}):
+        check("重置: 首关预热成功", _rt13._prewarm_for_level(_c13, reset_jobs, 1))
+    clear = _last_clear13(_c13)
+    pick = _choose13(_c13)
+    check("重置: 首关恢复点击清卡并转到选植物",
+          clear.get("action") == "Click" and clear.get("next") == [_rt13.NODE_CHOOSE_PLANTS])
+    check("重置: 首关按表1顺序调用 SelectPlants",
+          pick.get("action") == "Custom" and pick.get("custom_action") == "SelectPlants"
+          and _json13.loads(pick["custom_action_param"])["植物列表"] == ["大喷菇", "菜问"])
+    check("重置: 选卡界面显示表1的阵容",
+          clear["focus"][_rt13.FOCUS_EVENT] == _rt13._focus_lineup_block(reset_jobs.tables[0], False))
+
     _t13b = _eng13.Table({"from_level": 1, "lineup": {"plants": ["大喷菇", "菜问"]},
                           "boss_lineup": {"plants": ["大嘴花"]}}, 0)
     _c13 = _FakeCtx13()
