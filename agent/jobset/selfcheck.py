@@ -860,7 +860,8 @@ try:
     #   ① 每节点 next 首位 = [JumpBack]定位_全局_服务器通讯中（loading 期识别不可信）
     #   ② 点开卡片先核对描述文本，认对才装备   ③ 装完再确认「卸下」
     #   ④ 滑动加 max_hit + 未找到兜底（绝不空链）
-    _art_chain13 = ("无尽挑战_选取神器", "无尽挑战_神器界面", "无尽挑战_神器",
+    _art_chain13 = (_rt13.NODE_ARTIFACT_CHECK, _rt13.NODE_ARTIFACT_PREVIEW,
+                    "无尽挑战_选取神器", "无尽挑战_神器界面", "无尽挑战_神器",
                     "无尽挑战_核对神器", "无尽挑战_装备神器", "无尽挑战_确认已装备",
                     "无尽挑战_已装备神器", "无尽挑战_选择神器_滑动")
     _no_jb13 = [n for n in _art_chain13
@@ -994,19 +995,26 @@ try:
           (_last_clear13(_c13) or {}).get("action") == "DoNothing")
 
     # --- ★ 神器链唯一入口 = 选卡终点（2026-10-28 重构）---
+    _preview_pipe = _pipe_node13(_GOD_PIPE, _rt13.NODE_ARTIFACT_PREVIEW)
+    check("选卡页：阶数和等级的绿色遮罩启用", _preview_pipe.get("green_mask") is True)
+    check("选卡页：目标图标优先，未命中进入原神器列表",
+          _pipe_node13(_GOD_PIPE, _rt13.NODE_ARTIFACT_CHECK)["next"]
+          == [_rt13.JB_COMM, _rt13.NODE_ARTIFACT_PREVIEW, _rt13.NODE_ARTIFACT_PICK])
+    check("选卡页：命中后的默认出口与战前动作还原快照一致",
+          _preview_pipe["next"] == _rt13._ARTIFACT_CLOSE_NEXT_ORIG)
     _tArt13 = _eng13.Table({"from_level": 1,
                             "lineup": {"plants": ["大喷菇"], "artifact": "葫芦神器"},
                             "artifact_en": "artifact_calabash"}, 0)
     _rt13._STATE["artifact_sig"] = None
     _c13 = _FakeCtx13()
     _rt13._inject_artifact(_c13, _tArt13, False)
-    check("★神器入口: 选取植物接 [选取神器]；选择编队接「补位优先」或直接 [选取神器]",
-          (_choose13(_c13) or {}).get("next") == [_rt13.NODE_ARTIFACT_PICK]
+    check("★神器入口: 选取植物接 [选卡页核对神器]；选择编队接「补位优先」或直接 [选卡页核对神器]",
+          (_choose13(_c13) or {}).get("next") == [_rt13.NODE_ARTIFACT_CHECK]
           # ★ 2026-11-25：补位判定改成看「槽位棋盘(slots)」后，slots<8 的表会先补位。
           #   §10.22 D 节：补位 + 换神器 -> 编队终点接 [植物补位_返回]，补位节点再接神器。
           #   所以这里接受两种：先补位 / 直接神器。
           and (_merged13(_c13, _rt13.NODE_SQUAD_PICK) or {}).get("next")
-          in ([_rt13.NODE_ARTIFACT_PICK], [_rt13.NODE_FILL_RETURN]),
+          in ([_rt13.NODE_ARTIFACT_CHECK], [_rt13.NODE_FILL_RETURN]),
           f"plants={_choose13(_c13)} squad={_merged13(_c13, _rt13.NODE_SQUAD_PICK)}")
     check("★神器入口: 换神器时未变闸门也进骨架（不再直跳开始战斗）",
           (_merged13(_c13, _rt13.NODE_JUMP_SAME) or {}).get("next")
@@ -1019,8 +1027,8 @@ try:
           _merged13(_c13, _rt13.NODE_ARTIFACT_CLOSE) is None
           and _merged13(_c13, _rt13.NODE_START_OCR) is None)
     check("★神器入口: 模板按当前表神器注入",
-          any("artifact_calabash" in _json13.dumps(p, ensure_ascii=False)
-              for p in _c13.overrides), str(_c13.overrides))
+          _merged13(_c13, _rt13.NODE_ARTIFACT_PREVIEW)["template"]
+          == ["General/god_vessel_card/artifact_calabash.png"])
     # ★ 核对文本注入（2026-11-25 改）：表里没有 artifact_verify -> **完全不碰 expected**
     #   （原来兜底写 ['神器']，但有些神器的 OCR 文本不含「神器」二字 -> 核对必失败、链卡死）
     check("★神器入口: 没有核对文本时不注入 expected（完全不动这个字段）",
@@ -1235,15 +1243,35 @@ try:
     _rt13._STATE["artifact_sig"] = "葫芦神器"      # 上一关就是它 -> 不换
     _c13 = _FakeCtx13()
     _rt13._inject_artifact(_c13, _tArt13, False)
-    check("★神器入口: 神器相同 -> 选取植物还原 [开始战斗]；编队终点还原 [开始战斗] 或「补位」",
-          (_choose13(_c13) or {}).get("next") == [_rt13.NODE_BATTLE_START]
-          # ★ 2026-11-25：补位判定改看 slots 后，slots<8 的测试表会先补位 -> 允许两种
+    check("神器与上关相同：选卡终点仍核对实际装备",
+          (_choose13(_c13) or {}).get("next") == [_rt13.NODE_ARTIFACT_CHECK]
           and (_merged13(_c13, _rt13.NODE_SQUAD_PICK) or {}).get("next")
-          in ([_rt13.NODE_BATTLE_START], [_rt13.NODE_FILL_RETURN]),
-          f"plants={_choose13(_c13)} squad={_merged13(_c13, _rt13.NODE_SQUAD_PICK)}")
-    check("★神器入口: 神器相同 -> 闸门回原值",
-          (_merged13(_c13, _rt13.NODE_JUMP_SAME) or {}).get("next")
-          == list(_rt13._JUMP_SAME_ORIG))
+          in ([_rt13.NODE_ARTIFACT_CHECK], [_rt13.NODE_FILL_RETURN]))
+    check("神器与上关相同：未变闸门直接核对，无需重新选卡",
+          _merged13(_c13, _rt13.NODE_JUMP_SAME)["next"]
+          == [_rt13.NODE_SUPPLY, _rt13.NODE_ARTIFACT_CHECK, _rt13.NODE_149,
+              _rt13.NODE_DONE, _rt13.JB_CONTINUE])
+
+    _tCure = _eng13.Table({"from_level": 1, "battle_wait_ms": 300,
+                           "lineup": {"artifact": "治愈神器"}, "artifact_en": "artifact_cure"}, 0)
+    _rt13._inject_artifact(_c13, _tCure, False, force=True)
+    check("治愈神器：预热时使用当前神器的选卡页模板",
+          _merged13(_c13, _rt13.NODE_ARTIFACT_PREVIEW)["template"]
+          == ["General/god_vessel_card/artifact_cure.png"])
+    for _boss in (False, True):
+        _rt13._wire_pre_battle(_c13, _tCure, _boss)
+        _exit = list(_rt13._ARTIFACT_CLOSE_NEXT_ORIG)
+        if not _boss:
+            _exit.insert(1, _rt13.NODE_PRE_BATTLE)
+        check(f"选卡页命中与列表换装共用战前路线（boss={_boss}）",
+              all(_merged13(_c13, n)["next"] == _exit
+                  for n in (_rt13.NODE_ARTIFACT_PREVIEW, _rt13.NODE_ARTIFACT_CLOSE)))
+    _rt13._inject_artifact(_c13, _tVase13, False)
+    check("没有选卡页模板：换神器直接进入列表",
+          _choose13(_c13)["next"] == [_rt13.NODE_ARTIFACT_PICK])
+    _rt13._inject_artifact(_c13, _tVase13, False)
+    check("没有选卡页模板：相同目标沿用跳过逻辑",
+          _choose13(_c13)["next"] == [_rt13.NODE_BATTLE_START])
 
     # --- ★ 合体：阵容相同 + 神器要换（只认不做，但终点接神器）---
     _tBoth13 = _eng13.Table({"from_level": 1,
@@ -1256,10 +1284,10 @@ try:
     _c13 = _FakeCtx13()
     _rt13._inject_lineup(_c13, _tBoth13, False)
     _cl = _last_clear13(_c13)
-    check("★合体: 阵容相同+神器要换 -> 清卡只认不点，终点接 选取神器",
+    check("★合体: 阵容相同+神器要换 -> 清卡只认不点，终点核对已装备神器",
           _cl and _cl.get("action") == "DoNothing"
           and (_choose13(_c13) or {}).get("action") == "DoNothing"
-          and (_choose13(_c13) or {}).get("next") == [_rt13.NODE_ARTIFACT_PICK],
+          and (_choose13(_c13) or {}).get("next") == [_rt13.NODE_ARTIFACT_CHECK],
           f"clear={_cl} plants={_choose13(_c13)}")
     _rt13._STATE["lineup_sig"] = None
     _rt13._STATE["artifact_sig"] = None

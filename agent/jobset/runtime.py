@@ -570,20 +570,17 @@ NODE_ARTIFACT_TPL = "无尽挑战_神器"
 #     · 清空卡牌：recognition 一律不碰（它就是「确实站在选卡界面」的闸口），
 #                 action = 阵容变 ? Click : DoNothing；
 #                 next   = 永远指向选植物（真选不真选由下一站的动作决定）。
-#     · 选取植物：action = 阵容变 ? Custom : DoNothing；
-#                 next   = 神器要换 ? [选取神器] : [开始战斗]。
-#     · 选取神器：**唯一入口 = 选植物终点**，所以它不在链上 = 不换神器；
-#                 节点全程保持 pipe 原样（OCR 认「神器」），runtime 不再覆盖
-#                 它的任何字段（旧版神器没变时改成 DirectHit 兜底，已删）。
-#     · 关闭神器界面：next 固定 [开始战斗] —— 植物在进神器链之前就换完了。
-#     · 补给确定/闸门/首关入口：一律进骨架，不再各自塞一条神器分支。
+#     · 选取植物/编队补位：完成后，按目标神器进入选卡页核对、列表或开始战斗。
+#     · 阵容和目标都未变：未变闸门可以直接核对选卡页上的装备。
+#     · 选卡页未命中：沿用「选取神器」的 OCR 和列表内的核对、装备流程。
+#     · 核对命中或关闭列表后，由 _wire_pre_battle 接战前动作或开始战斗。
 #
 #   ⚠️ 字段分工是刻意的（「不冲突」的根）：清空卡牌/选取植物的 next 归
 #      _inject_artifact（要不要接神器），动作归 _inject_lineup（要不要真做），
 #      两个函数各写各的字段，MAA 按字段合并 -> 谁都不会把对方顶掉。
 NODE_ARTIFACT_PICK = "无尽挑战_选取神器"
-# 仅用于文档/断言：pipe 里它的 next 是静态 [开始战斗]，runtime 不碰。
-NODE_ARTIFACT_CLOSE = "无尽挑战_关闭神器界面"
+NODE_ARTIFACT_CHECK = "无尽挑战_选卡页核对神器"
+NODE_ARTIFACT_PREVIEW = "无尽挑战_选卡页目标神器"
 
 # ★ 神器链加固（2026-11-02，见 HANDOFF §10.21）：
 #   点开卡片后先 OCR 核对详情页的描述文本，认对了才点装备（防 TemplateMatch 撞脸）。
@@ -1128,7 +1125,7 @@ def _wire_pre_battle(context, table, is_boss: bool) -> None:
     #   （先暂停拨开关，再点开始战斗；这样「战前等待」才有意义）。
     #   选卡终点现在接谁由 `_inject_artifact` 记在 artifact_gate：
     #     不需要神器 -> 选取植物 / 选择编队 / 补位返回（== [开始战斗]）
-    #     需要神器   -> 神器链出口 `关闭神器界面`（== [jumpback, 开始战斗]）
+    #     需要神器   -> 选卡页图标命中 / 关闭神器界面（== [jumpback, 开始战斗]）
     gate = _STATE.get("artifact_gate") or NODE_BATTLE_START
     try:
         fill = bool(_need_plant_fill(table, is_boss))
@@ -1145,8 +1142,10 @@ def _wire_pre_battle(context, table, is_boss: bool) -> None:
         NODE_PRE_WAVE_ON: {"next": []},
         NODE_PRE_WAVE_OFF: {"next": []},
     }
-    if gate == NODE_ARTIFACT_PICK:
+    if gate in (NODE_ARTIFACT_PICK, NODE_ARTIFACT_CHECK):
         restore[NODE_ARTIFACT_CLOSE] = {"next": list(_ARTIFACT_CLOSE_NEXT_ORIG)}
+        if gate == NODE_ARTIFACT_CHECK:
+            restore[NODE_ARTIFACT_PREVIEW] = {"next": list(_ARTIFACT_CLOSE_NEXT_ORIG)}
     else:
         restore[NODE_CHOOSE_PLANTS] = {"next": [NODE_BATTLE_START]}
         restore[NODE_SQUAD_PICK] = {
@@ -1181,9 +1180,11 @@ def _wire_pre_battle(context, table, is_boss: bool) -> None:
     #   ★ 末尾一定补一个 `开始战斗` 兜底：万一暂停/开关在选卡界面认不到
     #     （老版本界面没有暂停按钮），整条链失败要能落回「直接开打」，
     #     绝不能把任务卡死。
-    if gate == NODE_ARTIFACT_PICK:
-        over[NODE_ARTIFACT_CLOSE] = {
-            "next": ["[JumpBack]定位_全局_服务器通讯中"] + list(entry) + [NODE_BATTLE_START]}
+    if gate in (NODE_ARTIFACT_PICK, NODE_ARTIFACT_CHECK):
+        after_artifact = [JB_COMM] + entry + [NODE_BATTLE_START]
+        over[NODE_ARTIFACT_CLOSE] = {"next": after_artifact}
+        if gate == NODE_ARTIFACT_CHECK:
+            over[NODE_ARTIFACT_PREVIEW] = {"next": after_artifact}
     else:
         over[NODE_CHOOSE_PLANTS] = {"next": list(entry) + [NODE_BATTLE_START]}
         over[NODE_SQUAD_PICK] = {
@@ -1273,35 +1274,9 @@ def _log_plant_fill(table, is_boss: bool) -> None:
 
 def _inject_artifact(context: Context, table, is_boss: bool,
                      force: bool = False) -> None:
-    """把「选神器」这一步挂到选植物路线的终点（唯一入口）。
-
-    ★ 2026-10-28 重构（用户定稿「骨架固定、只翻动作」）：
-      神器链不再从 识别开始战斗 / 两个闸门 / 补给确定 四处分别插入 ——
-      那几处一律进骨架（清空卡牌 -> 选取植物），由这里改**选卡终点**的两个
-      next 决定接不接神器：
-        要换   -> 选取植物.next = 无尽_选择编队.next = [选取神器]
-        不换   -> 两者都还原 [开始战斗]
-      于是「选取神器」全程保持 pipe 原样（OCR 认「神器」）：
-        不在链上 = 不换神器；在链上 = 必换神器，没有第三种状态。
-      「关闭神器界面」的 next 是 pipe 静态 [jumpback通讯中, 开始战斗] ——
-      植物在进神器链之前就换完了，关掉神器界面直接开打（runtime 不再碰它）。
-
-    闸门规则（用户定，2026-10）：神器【不跟随训练模式】——
-      不管正赛还是训练，只要「当前生效神器 == 上一关的神器」就跳过；
-      不同 / 首次 -> 走选取神器流程。与植物分离判定（植物看训练标记）。
-    本表不带神器 -> 也跳过（游戏内保留着上一局的装备，没什么可选的）。
-    force=True（预热用）：首关开局局内装备状态未知，无视签名强制走流程。
-      （预热可能被 Load/AutoCount 调两次 —— 走签名的话第二次会误判
-      「相同」而把刚接好的线还原掉。）
-
-    ★ 2026-11-02 加固（见 HANDOFF §10.21）：要换时除了注入模板，还
-      ① 注入「核对神器」的 OCR expected（表里的 artifact_verify，取描述中间句）
-         —— 没配就退回 pipe 的 ['神器']（不核对也不卡死）；
-      ② 清掉带 max_hit 的两个节点的命中次数（任务累计，不清第二关就滑不动）。
-
-    ★ 2026-11-02 编队补位（见 HANDOFF §10.22）：本函数是**所有换表路径的必经点**，
-      所以「用编队且该关别植物不足 8 个」的判定放在这里 = 每次换表都检查一次。
-      命中时编队终点改接「切回植物页签 + 占位填充」，补位节点自己再接神器/开始战斗。
+    """有选卡页模板时每关核对实际装备；匹配后直接进入战前流程。
+    目标变更或首关预热时沿用选卡/编队/补位路线。阵容与目标都没变时，
+    在未变闸门直接核对。没有选卡页模板的神器沿用原来的签名判断。
     """
     art = table.eff_artifact(is_boss)
     en = table.eff_artifact_en(is_boss)
@@ -1309,7 +1284,12 @@ def _inject_artifact(context: Context, table, is_boss: bool,
     need = bool(art) and bool(en) and (force or prev != art)
     # ★ 2026-12-06：告诉 `_wire_pre_battle`「选卡终点现在接的是谁」——
     #   战前动作要插在**它和开始战斗之间**（用户定：先暂停拨开关，再点开始战斗）。
-    _STATE["artifact_gate"] = NODE_ARTIFACT_PICK if need else NODE_BATTLE_START
+    preview = f"General/god_vessel_card/{en}.png"
+    has_preview = bool(art and en and (RESOURCE_DIR / "image" / preview).is_file())
+    gate = NODE_ARTIFACT_PICK if need else NODE_BATTLE_START
+    if has_preview:
+        gate = NODE_ARTIFACT_CHECK
+    _STATE["artifact_gate"] = gate
     # ★ 编队补位（2026-11-02）：换表必经这里 -> 每次换表都重新判一次
     fill = _need_plant_fill(table, is_boss)
     if fill:
@@ -1318,7 +1298,7 @@ def _inject_artifact(context: Context, table, is_boss: bool,
     # 不补位才按神器需求直连（这是唯一写 NODE_SQUAD_PICK.next 的地方）
     squad_pick_fill = [NODE_FILL_RETURN]
     try:
-        if not need:
+        if gate == NODE_BATTLE_START:
             # 不换神器：两个选卡终点都回「开始战斗」，闸门/补给/首关入口走原值
             context.override_pipeline({
                 NODE_JUMP_SAME: {"next": list(_JUMP_SAME_ORIG)},
@@ -1358,21 +1338,25 @@ def _inject_artifact(context: Context, table, is_boss: bool,
                      f"想要核对请在网页端重新保存作业集（神器 desc 见 artifacts.json）")
         # ★ max_hit 清零：max_hit 是任务累计的，不清零第二关起滑动/确认节点就失效
         _clear_artifact_hits(context)
+        jump_same = list(_JUMP_SAME_ART if need else _JUMP_SAME_ORIG)
+        if not need:
+            jump_same[jump_same.index(NODE_BATTLE_START)] = gate
         _art_over: Dict[str, Any] = {
-            NODE_JUMP_SAME: {"next": list(_JUMP_SAME_ART)},
+            NODE_JUMP_SAME: {"next": jump_same},
             NODE_JUMP_DIFF: {"next": list(_JUMP_DIFF_ORIG)},
             NODE_SUPPLY_CONFIRM: {"next": list(_SUPPLY_CONFIRM_ORIG)},
-            NODE_CHOOSE_PLANTS: {"next": [NODE_ARTIFACT_PICK]},
-            # 编队终点：要补位 -> 先进补位链（补位后再接选取神器）；否则直连选取神器
+            NODE_CHOOSE_PLANTS: {"next": [gate]},
+            # 编队需要补位时，先返回植物页补位，再进入神器流程。
             NODE_SQUAD_PICK: {"next": (list(squad_pick_fill) if fill
-                                      else [NODE_ARTIFACT_PICK])},
-            # 补位链终点：换神器 -> 接选取神器
-            NODE_FILL: {"next": [NODE_ARTIFACT_PICK]},
+                                      else [gate])},
+            NODE_FILL: {"next": [gate]},
             NODE_ARTIFACT_TPL: {
                 "template": [f"General/god_vessel/{en}/",
                              f"General/god_vessel/{en}/{en}_1.png"],
             },
         }
+        if has_preview:
+            _art_over[NODE_ARTIFACT_PREVIEW] = {"template": [preview]}
         # ★ 2026-11-25：**只有真的配了核对文本才覆盖 expected**。
         #   没配就完全不碰这个字段 —— pipe 里也已经删掉了 expected（用户决定），
         #   绝不能再用 ["神器"] 兜底：有些神器的详情页 OCR 文本不含「神器」二字，
@@ -1380,9 +1364,7 @@ def _inject_artifact(context: Context, table, is_boss: bool,
         if verify:
             _art_over[NODE_ARTIFACT_VERIFY] = {"expected": list(verify)}
         context.override_pipeline(_art_over)
-        _log(f"已注入神器流程：{art}（{en}）-> 选卡终点接 选取神器，"
-             f"核对「{'/'.join(verify) if verify else '未配置（不核对）'}」后装备，"
-             f"装备后回 开始战斗")
+        _log(f"目标神器：{art}（{en}），选卡终点接「{gate}」")
         _STATE["artifact_sig"] = art
     except Exception as e:
         _log(f"注入神器流程失败（{type(e).__name__}: {e}）")
@@ -1918,6 +1900,8 @@ class JobSetPlan(CustomAction):
             # ★ 阵容不变不走 _apply_table，但神器闸门是独立判定 —— 每关都要评估：
             #   预热 force 注入后、同表的第二关必须把进线还原，否则会每关白跑选神器。
             _inject_artifact(context, table, upcoming_boss)
+            if _STATE.get("artifact_gate") == NODE_ARTIFACT_CHECK:
+                _wire_pre_battle(context, table, upcoming_boss)
 
         # ---- 用户可见 focus：关卡号（每关）+ 换表时的「当前使用」块 ----
         #   关卡号挂在 Plan 双节点上（本节点自己，每关精确触发一次 ->
