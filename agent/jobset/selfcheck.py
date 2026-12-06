@@ -1704,6 +1704,32 @@ try:
     check("非 settle: 收尾链节点不带 timeout（默认 20s 语义不变）",
           bool(_endn19b) and "timeout" not in _ovr19b.get(_endn19b, {}),
           repr(_ovr19b.get(_endn19b)))
+
+    # 两次识别之间可能刚好过关：暂停前、点完重新开始后，都得先检查结算。
+    _restart_pipe = ("assets/resource/pipeline/Endless_ref/03_Endless_fight/"
+                     "03-1Endless_fight_end/03-1-01Endless_fight.json")
+    _restart19 = _cpl8j.NODE_END_RESTART
+    _route19 = _pipe_node13(_restart_pipe, _restart19)
+    _after19 = _pipe_node13(_restart_pipe, _route19["anchor"]["下一个动作"])
+    _wait19 = "无尽挑战_收尾等待继续"
+    check("重开前后均优先识别结算，再按画面选择重开或选卡",
+          _route19["next"][0] == _after19["next"][0] == _wait19
+          and "无尽挑战_收尾点击暂停" in _route19["next"]
+          and _rt13.NODE_CLEAR_CARDS in _after19["next"])
+    _settle19 = _pipe_node13(_restart_pipe, _wait19)
+    check("横幅先出现：只等待继续按钮，交回正赛或训练原流程",
+          "无尽局内_恭喜过关" in _settle19["any_of"]
+          and _settle19["next"] == [_cpl8j.REF_SETTLE, _cpl8j.REF_TRAIN])
+
+    # 旧 v3 作业普通关可禁用重开，BOSS 收尾仍会指向同一个重开节点。
+    _ctx19 = _FakeCtx13()
+    for _boss_restart19 in (True, False):
+        _raw19 = {"compiled": {"v": 3, "normal": {_restart19: {"enabled": False}},
+                               "boss": {_rt13.NODE_BOSS_END_CHAIN: {
+                                   "next": [_restart19] if _boss_restart19 else [_cpl8j.REF_SETTLE]}}}}
+        _rt13._inject_fight(_ctx19, _eng.Table(_raw19, 0))
+        check(f"换表后共享重开开关与 BOSS 收尾去向一致（重开={_boss_restart19}）",
+              _merged13(_ctx19, _restart19)["enabled"] == _boss_restart19)
 except Exception as _e19:
     check("settle 等待结算时长挂载点", False, f"{type(_e19).__name__}: {_e19}")
 

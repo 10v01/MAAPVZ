@@ -45,7 +45,7 @@ from . import reserved as _reserved
 from .level_tracker import LevelTracker, from_params
 from .level_tracker import BOSS_SNAP as _BOSS_SNAP
 # 链节点名常量（日志打印用）；编译器本体在 compile.py（pvz.py 保存时调用）
-from .compile import CHAIN_NODE_TPL, KIND_CN
+from .compile import CHAIN_NODE_TPL, KIND_CN, NODE_END_RESTART
 
 # ★ 主界面「第X关」= 本局要打的那一关（2026-10-29 用户实跑确认）
 #
@@ -282,6 +282,10 @@ def _inject_fight(context: Context, table) -> bool:
         ov = compiled.get(variant)
         if isinstance(ov, dict) and ov:
             merged.update(ov)
+    # v3 作业只在普通关的编译块写共享开关。BOSS 单独配置重开时也需要打开它。
+    boss_end = merged.get(NODE_BOSS_END_CHAIN) or {}
+    if NODE_END_RESTART in (boss_end.get("next") or []):
+        merged[NODE_END_RESTART] = {**(merged.get(NODE_END_RESTART) or {}), "enabled": True}
     try:
         context.override_pipeline(merged)
         _has_gate = "无尽局内_循环种植_boss" in merged
@@ -294,11 +298,10 @@ def _inject_fight(context: Context, table) -> bool:
             return s.count("swipe:") + s.count("click:") + s.count("sleep:")
 
         _end_n = merged.get("无尽挑战_组合动作_收尾") or {}
-        _end_b = merged.get("无尽挑战_组合动作_收尾_boss") or {}
         _log(f"收尾链：普通关 {_dsl_steps(_end_n.get('custom_action_param'))} 步"
              f"（{'已配' if _end_n else '未配'}）"
-             f"；boss 关 {_dsl_steps(_end_b.get('custom_action_param'))} 步"
-             f"（{'已配' if _end_b else '未配'}）")
+             f"；boss 关 {_dsl_steps(boss_end.get('custom_action_param'))} 步"
+             f"（{'已配' if boss_end else '未配'}）")
     except Exception as e:
         _log(f"灌注种植链失败（{type(e).__name__}: {e}）")
         return False
@@ -1627,7 +1630,6 @@ def _route_boss_end(context, js, lv: int, force_enter: bool = False) -> None:
     · 走「覆盖 next」实现：next 是**粘滞字段**，所以每次进门都要写回
       （不写回的话上一次的收尾路由会一直挂着，与计数门同一个坑）；
     · 触发后把 restart 清零 = 「每重开 N 次收尾一次」；
-    · 收尾链尾若接「重开」，`无尽挑战_收尾重开` 默认 enabled:false，这里按需打开。
     """
     act = int(_special_state(lv, create=False).get("active") or 0)
     table = js.tables[act - 1] if 1 <= act <= len(js.tables) else None
@@ -1650,15 +1652,6 @@ def _route_boss_end(context, js, lv: int, force_enter: bool = False) -> None:
             want = [NODE_BOSS_END_CHAIN]
             st["restart"] = 0
             _log(f"♻️ boss 关本关重开已满 {n} 次 -> 本次进关直接跑「boss 收尾链」")
-            # ★ 2026-12-06：boss 的收尾去向按关别分开（bossEndAfterAction，空则沿用普通关）
-            _after = str(table.raw.get("bossEndAfterAction")
-                         or table.raw.get("endAfterAction") or "").strip()
-            if _after == "restart":
-                try:
-                    context.override_pipeline(
-                        {NODE_END_RESTART: {"enabled": True}})
-                except Exception:
-                    pass
     if want is None:
         if not base_next:
             return                     # 编译块里没有原始 next（旧作业集）：不碰，别写坏

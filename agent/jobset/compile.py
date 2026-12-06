@@ -605,11 +605,7 @@ def build_fight_override(
 
         # ---- 4) 收尾重开节点：**已 pipe 化，运行时只管 enabled** ----
         #
-        # 「无尽挑战_收尾重开」现在是一个纯 pipe 节点（03-1-01）：
-        #     next   = ["通用_重开_暂停"]
-        #     anchor = {"下一个动作": "无尽挑战_识别开始战斗_清空卡牌"}
-        # 重开完靠 [Anchor]下一个动作 回到锚点直接开局。
-        #
+        # 重开前后由 pipeline 判断是否已经过关；确认回到选卡页才继续重开流程。
         # 壳节点在 pipeline 里是 enabled=false（避免没配收尾链时参与识别），
         # 只有作业集选了「重开」且配了收尾链时才启用。
         if has_end and end_after_action == "restart":
